@@ -19,6 +19,7 @@ dx_o$Station <- revalue(dx_o$Station, c("Langtjern, utl??p" = "Outlet","Innl??ps
 ```
 
 ```{r}
+
 library(ggplot2)
 library(magrittr)
 library(plyr)
@@ -32,6 +33,8 @@ library(zoo)
 library(mgcv)
 library(nlme)
 library(gratia)
+
+library(Rmisc)
 ```
 
 Adding extended abs-data
@@ -55,7 +58,8 @@ dxx$Year=format(as.Date(dxx$Date, format="%d.%m.%Y"),"%Y")
 dxx$month_day <- format(as.Date(dxx$Date, format="%d.%m"),"%d.%m")
 dxx$month =format(as.Date(dxx$Date, format="%d.%m.%Y"),"%m")
 
-dx <- subset(dxx, Year %in% c(2016, 2017, 2018, 2019, 2020, 2021))
+dx <- subset(dxx, Year %in% c(2023, 2024, 2025)) #for looking at Fe data
+#dx <- subset(dxx, Year %in% c(2016, 2017, 2018, 2019, 2020, 2021)) #for all other analyses
 ```
 
 ```{r Calculate indices}
@@ -65,6 +69,67 @@ dx$sUVa_s = (dx$X254nm_s/dx$DOC_s)*100
 dx$THGTOC_m2 = dx$THg_m/dx$TOC_m
 dx$THGDOC_s2 = dx$THg_s/dx$DOC_s
 ```
+
+Assessing Fe-influence on Abs data
+```{r}
+Fe <- read.table("Copy of TOC Fe UVabs til Cathrine.txt", sep = "\t", header = TRUE)
+Fe$Date <- as.Date(Fe$Date,format = "%d.%m.%Y")
+
+#Fe data not during the same period as the study period
+Fe2 <- Fe %>%
+  filter(!is.na(Fe))
+
+Fe2$Year=format(as.Date(Fe2$Date, format="%d.%m.%Y"),"%Y")
+
+#combine Fe data with abs for dates with Fe
+df3 <- dx %>%
+  left_join(
+    Fe2 %>% select(Station.Code, Date, Fe),
+    by = c("Station.Code", "Date"))
+
+df4 <- df3 %>%
+  filter(!is.na(Fe))
+
+names(df4)[33] <- "x254"
+
+#Check whether UV254 remains related to DOC after accounting for Fe
+summary(lm(x254 ~ TOC_m + Fe, data = df4))
+summary(lm(scale(x254) ~ scale(TOC_m) + scale(Fe), data = df4))
+
+library(car)
+vif(lm(x254 ~ TOC_m + Fe, data = df4))
+
+#model improvement by including Fe
+mod1 <- lm(x254 ~ TOC_m, data = df4)
+mod2 <- lm(x254 ~ TOC_m + Fe, data = df4)
+
+summary(mod1)$r.squared
+summary(mod2)$r.squared
+
+anova(mod1, mod2)
+
+#Summarise available Fe-data
+df4 %>%
+  summarise(
+    n = sum(!is.na(Fe)),
+    mean_Fe = mean(Fe, na.rm = TRUE),
+    sd_Fe = sd(Fe, na.rm = TRUE))
+
+#SEASONAL variation in Fe-effect
+df4$season <- factor(
+  ifelse(df4$month %in% c(12, 1, 2), "Winter",
+  ifelse(df4$month %in% c(3, 4, 5), "Spring",
+  ifelse(df4$month %in% c(6, 7, 8), "Summer",
+         "Autumn"))),
+  levels = c("Winter", "Spring", "Summer", "Autumn"))
+
+mod1 <- lm(x254 ~ TOC_m + Fe + season, data = df4)
+mod2 <- lm(x254 ~ TOC_m + Fe * season, data = df4)
+
+anova(mod1, mod2)
+```
+
+
 
 ## Plotting monitoring data - seasonal variation
 For Figure 1.
@@ -286,6 +351,34 @@ dis_long$Station <- revalue(dis_long$Station, c("LAE01.mm" = "Outlet", "LAE03.mm
 
 yp <- left_join(dx_ts, dis_long, by = c("Station", "Date"))
 yp$Year=format(as.Date(yp$Date, format="%d.%m.%Y"),"%Y")
+
+
+
+#ggplot(subset(dx, Year %in% c(2016, 2017, 2018, 2019, 2020, 2021)))+
+ggplot(yp)+
+  geom_point(aes(x=Date, y=as.numeric(TOC_m), colour=Station, shape=Station), size=4.5)+
+  geom_smooth(aes(x=Date, y=as.numeric(TOC_m), colour=Station), size=1.2)+
+  geom_line(aes(x=Date, y=as.numeric(Disch), colour=Station), size=1.5)+
+  scale_x_date(labels = date_format("%b"),breaks = date_breaks("2 month"))+
+  theme_bw()+
+  facet_grid(.~Year, scales="free")
+  #labs(y = "DOC (mg/L)")+
+  labs(y = "sUVa254 (L/ mg C m) ")+
+  #labs(y = "Hg (ng/L) ")+
+  #labs(y = "Hg:DOC (ng/mg) ")+
+   theme(
+    legend.text = element_blank(),#size 16
+    legend.title = element_blank(),
+    axis.text.x = element_text(size=16, angle = 45, hjust = 1, colour="black"),
+    axis.text.y = element_text(size=17, colour="black"),
+    strip.text = element_text(size = 17),
+    axis.title.x = element_blank(),
+    axis.title.y = element_text(margin = margin(t = 0, r = 15, b = 0, l = 0), size=17, colour="black")
+  )+
+    scale_colour_manual(values = c("#0072B2", "#CC79A7"))+
+  scale_y_continuous(labels = label_number(accuracy = 0.1)) +
+  ylim(3.5, 5.3) #only use this for suva to get space for the figure labelling
+
 ```
 
 ## Boxplots and t-testing
